@@ -762,6 +762,12 @@ func CheckModuli(q, p []uint64) error {
 				return fmt.Errorf("a Pi (i=%d) is not a prime", i)
 			}
 		}
+
+		for _, pi := range p {
+			if slices.Contains(q, pi) {
+				return fmt.Errorf("invalid moduli chain: Q and P share prime %d", pi)
+			}
+		}
 	}
 
 	return nil

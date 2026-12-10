@@ -251,6 +251,15 @@ func testUserDefinedParameters(t *testing.T) {
 		require.Equal(t, params.qi, Q)
 		require.Equal(t, params.pi, P)
 
+		// Shared primes must be rejected at every P level.
+		for _, sharedP := range [][]uint64{{Q[2]}, {P[0], Q[2]}} {
+			params, err := NewParametersFromLiteral(ParametersLiteral{
+				LogN: logN, Q: Q, P: sharedP,
+			})
+			require.Error(t, err)
+			require.Equal(t, Parameters{}, params)
+		}
+
 		// only Q given (good)
 		params, err = NewParametersFromLiteral(ParametersLiteral{
 			LogN: logN, Q: Q, P: nil, LogQ: nil, LogP: nil,

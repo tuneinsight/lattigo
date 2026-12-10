@@ -1,6 +1,14 @@
 # Changelog
 All notable changes to this library are documented in this file.
 
+## [6.3.0]
+### Added
+- BGV coefficient encoding and decoding now support `ring.Poly`. Encoding unsupported input types returns an error.
+- Added secret-key encryption methods that accept a caller-provided PRNG.
+
+### Fixed
+- Corrected complex division when dividing a real value by a complex value.
+
 ## [6.2.0]
 ### Breaking Changes
 - `rlwe.Evaluator.InnerSum` does not exist anymore. It has been replaced by `rlwe.Evaluator.PartialTracesSum`, which applies the automorphisms that correspond to rotations at the scheme level (and sum the results).

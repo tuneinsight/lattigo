@@ -2,27 +2,32 @@ package ring
 
 import (
 	"encoding/binary"
+	"io"
 	"math"
-	"math/big"
 
-	"github.com/tuneinsight/lattigo/v6/utils/bignum"
 	"github.com/tuneinsight/lattigo/v6/utils/sampling"
 )
 
 const (
 	rn = 3.442619855899
+	// karneySigmaThreshold selects exact discrete sampling at and above this sigma.
+	karneySigmaThreshold = 1024
 )
 
 // GaussianSampler keeps the state of a truncated Gaussian polynomial sampler.
+// Sigma < 1024 uses a rounded continuous Gaussian (Ziggurat). Sigma >= 1024 uses
+// Karney's Algorithm D with weights exp(-i*i/(2*Sigma*Sigma)), conditioned on
+// |i| <= floor(Bound). Both sampling paths are variable-time.
 type GaussianSampler struct {
 	*baseSampler
 	xe         DiscreteGaussian
 	montgomery bool
+	readCoeffs func(Poly, func(uint64, uint64, uint64) uint64, []byte)
 }
 
 // NewGaussianSampler creates a new instance of GaussianSampler from a PRNG, a ring definition and the truncated
 // Gaussian distribution parameters. Sigma is the desired standard deviation and bound is the maximum coefficient norm in absolute
-// value.
+// value. It panics if Sigma is not positive and finite or Bound is not nonnegative and finite.
 // WARNING: If the PRNG is deterministic/keyed (of type [sampling.KeyedPRNG]), *concurrent* calls to the sampler will not necessarily result in a deterministic output.
 func NewGaussianSampler(prng sampling.PRNG, baseRing *Ring, X DiscreteGaussian, montgomery bool) (g *GaussianSampler) {
 	g = new(GaussianSampler)
@@ -31,17 +36,20 @@ func NewGaussianSampler(prng sampling.PRNG, baseRing *Ring, X DiscreteGaussian, 
 	g.baseRing = baseRing
 	g.xe = X
 	g.montgomery = montgomery
+	g.initReadCoeffs()
 	return
 }
 
 // AtLevel returns an instance of the target GaussianSampler that operates at the target level.
 // This instance is not thread safe and cannot be used concurrently to the base instance.
 func (g *GaussianSampler) AtLevel(level int) Sampler {
-	return &GaussianSampler{
+	sampler := &GaussianSampler{
 		baseSampler: g.baseSampler.AtLevel(level),
 		xe:          g.xe,
 		montgomery:  g.montgomery,
 	}
+	sampler.initReadCoeffs()
+	return sampler
 }
 
 // Read samples a truncated Gaussian polynomial on "pol" at the maximum level in the default ring, standard deviation and bound.
@@ -65,130 +73,109 @@ func (g *GaussianSampler) ReadAndAdd(pol Poly) {
 	})
 }
 
+// initReadCoeffs selects the sampling path for the active moduli.
+func (g *GaussianSampler) initReadCoeffs() {
+	sigma := float64(g.xe.Sigma)
+	bound := g.xe.Bound
+
+	if sigma <= 0 || math.IsNaN(sigma) || math.IsInf(sigma, 0) {
+		panic("invalid Gaussian sigma: must be positive and finite")
+	}
+	if bound < 0 || math.IsNaN(bound) || math.IsInf(bound, 0) {
+		panic("invalid Gaussian bound: must be nonnegative and finite")
+	}
+
+	if sigma >= karneySigmaThreshold {
+		g.readCoeffs = g.readKarney
+		return
+	}
+
+	for _, qi := range g.baseRing.ModuliChain()[:g.baseRing.level+1] {
+		if bound+0.5 >= float64(qi) {
+			g.readCoeffs = g.readWithReduction
+			return
+		}
+	}
+	g.readCoeffs = g.readWithoutReduction
+}
+
+// read fills the random buffer, samples coefficients through f, and optionally
+// converts the output to Montgomery form.
 func (g *GaussianSampler) read(pol Poly, f func(a, b, c uint64) uint64) {
-	var norm float64
-
-	var sign uint64
-
-	r := g.baseRing
-
 	var randomBufferN [1024]byte
-	var ptr int
-
-	level := r.level
-
-	if _, err := g.prng.Read(randomBufferN[:]); err != nil {
+	if _, err := io.ReadFull(g.prng, randomBufferN[:]); err != nil {
 		// Sanity check, this error should not happen.
 		panic(err)
 	}
 
-	moduli := r.ModuliChain()[:level+1]
-
-	bound := g.xe.Bound
-	sigma := float64(g.xe.Sigma)
-
-	N := r.N()
-
-	coeffs := pol.Coeffs
-
-	// If the standard deviation is greater than float64 precision
-	// and the bound is greater than uint64, we switch to an approximation
-	// using arbitrary precision.
-	//
-	// The approximation of the large norm sampling is done by sampling
-	// a uniform value [0, sigma] * ceil(norm) * sign.
-	if sigma > 0x20000000000000 && bound > 0xffffffffffffffff {
-
-		sigmaInt := new(big.Int)
-		new(big.Float).SetFloat64(sigma).Int(sigmaInt)
-
-		Qi := make([]*big.Int, len(moduli))
-
-		for i, qi := range moduli {
-			Qi[i] = bignum.NewInt(qi)
-		}
-
-		boundInt := new(big.Int)
-		new(big.Float).SetFloat64(bound).Int(boundInt)
-
-		coeff := new(big.Int)
-
-		normInt := new(big.Int)
-		normFlo := new(big.Float)
-		normIntLowBits := new(big.Int)
-
-		for i := 0; i < N; i++ {
-
-			for {
-				// Sample norm with sigma = 1 and sign
-				norm, sign = g.normFloat64(randomBufferN[:], &ptr)
-
-				// Sets normFlo = norm * sigma with precision 53 bits
-				// and 0.5 for rounding discretization
-				normFlo.SetFloat64(norm*sigma + 0.5)
-
-				// Discretizes to an integer
-				normFlo.Int(normInt)
-
-				// Derive the number of zero bits: normInt>>53
-				normIntLowBits.Rsh(normInt, 53)
-
-				// Sample in the size of the number of zero bits and adds
-				// (normInt + rand(normInt>>53)) * sign
-				// This might not be constant time
-				if normIntLowBits.Cmp(new(big.Int)) > 0 {
-					normInt.Add(normInt, bignum.RandInt(g.prng, normIntLowBits))
-				}
-
-				/* #nosec G115 -- sign is 0 or 1 */
-				normInt.Mul(normInt, bignum.NewInt(2*int64(sign)-1))
-
-				if normInt.Cmp(boundInt) < 1 {
-					break
-				}
-			}
-
-			for j, qi := range moduli {
-				coeffs[j][i] = f(coeffs[j][i], coeff.Mod(normInt, Qi[j]).Uint64(), qi)
-			}
-		}
-
-	} else {
-
-		var coeffInt uint64
-
-		for i := 0; i < N; i++ {
-
-			for {
-				norm, sign = g.normFloat64(randomBufferN[:], &ptr)
-
-				if v := norm * sigma; v <= bound {
-					coeffInt = uint64(v + 0.5) // rounding
-					break
-				}
-			}
-
-			for j, qi := range moduli {
-				coeffs[j][i] = f(coeffs[j][i], (coeffInt*sign)|(qi-coeffInt)*(sign^1), qi)
-			}
-		}
-	}
+	g.readCoeffs(pol, f, randomBufferN[:])
 
 	if g.montgomery {
 		g.baseRing.MForm(pol, pol)
 	}
 }
 
-// NormFloat64 returns a normally distributed float64 in
-// the range [-math.MaxFloat64, +math.MaxFloat64], bounds included,
-// with standard normal distribution (mean = 0, stddev = 1).
-// To produce a different normal distribution, callers can
-// adjust the output using:
-//
-//	sample = NormFloat64() * desiredStdDev + desiredMean
-//
-// Algorithm adapted from https://golang.org/src/math/rand/normal.go
-// to use a secure PRNG instead of math/rand.
+// readWithReduction samples rounded, truncated Ziggurat coefficients and reduces
+// their magnitudes modulo each active modulus before applying f.
+func (g *GaussianSampler) readWithReduction(pol Poly, f func(a, b, c uint64) uint64, buff []byte) {
+	var ptr int
+	r := g.baseRing
+	moduli := r.ModuliChain()[:r.level+1]
+	sigma := float64(g.xe.Sigma)
+	bound := g.xe.Bound
+	coeffs := pol.Coeffs
+
+	for i := range r.N() {
+		var coeffInt, sign uint64
+		for {
+			var norm float64
+			norm, sign = g.normFloat64(buff, &ptr)
+			if v := norm * sigma; v <= bound {
+				coeffInt = uint64(v + 0.5)
+				break
+			}
+		}
+
+		for j, qi := range moduli {
+			c := BRedAdd(coeffInt, qi, r.SubRings[j].BRedConstant)
+			c = CRed((c*sign)|((qi-c)*(sign^1)), qi)
+			coeffs[j][i] = f(coeffs[j][i], c, qi)
+		}
+	}
+}
+
+// readWithoutReduction samples rounded, truncated Ziggurat coefficients whose
+// magnitudes fit below every active modulus, then applies f to signed residues.
+func (g *GaussianSampler) readWithoutReduction(pol Poly, f func(a, b, c uint64) uint64, buff []byte) {
+	var ptr int
+	r := g.baseRing
+	moduli := r.ModuliChain()[:r.level+1]
+	sigma := float64(g.xe.Sigma)
+	bound := g.xe.Bound
+	coeffs := pol.Coeffs
+
+	for i := range r.N() {
+		var coeffInt, sign uint64
+		for {
+			var norm float64
+
+			norm, sign = g.normFloat64(buff, &ptr)
+			if v := norm * sigma; v <= bound {
+				coeffInt = uint64(v + 0.5)
+				break
+			}
+		}
+
+		for j, qi := range moduli {
+			c := CRed((coeffInt*sign)|((qi-coeffInt)*(sign^1)), qi)
+			coeffs[j][i] = f(coeffs[j][i], c, qi)
+		}
+	}
+}
+
+// normFloat64 draws a standard-normal magnitude and a sign bit (1 for positive,
+// 0 for negative) using Ziggurat, updating ptr in the shared random buffer.
+// Adapted from https://golang.org/src/math/rand/normal.go to use a secure PRNG.
 func (g *GaussianSampler) normFloat64(buff []byte, ptr *int) (float64, uint64) {
 
 	currPtr := *ptr

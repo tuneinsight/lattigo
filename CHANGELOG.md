@@ -9,6 +9,11 @@ All notable changes to this library are documented in this file.
 ### Fixed
 - Corrected complex division when dividing a real value by a complex value.
 
+### Security
+- Gaussian samples are now reduced modulo each active RNS prime, correcting sampling when the bound exceeds a modulus.
+- Large Gaussian samples now follow the intended discrete Gaussian distribution.
+- Parameter validation now rejects primes shared by `Q` and `P`, preventing plaintext exposure with overlapping moduli.
+
 ## [6.2.0]
 ### Breaking Changes
 - `rlwe.Evaluator.InnerSum` does not exist anymore. It has been replaced by `rlwe.Evaluator.PartialTracesSum`, which applies the automorphisms that correspond to rotations at the scheme level (and sum the results).

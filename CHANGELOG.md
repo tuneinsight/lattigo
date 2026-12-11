@@ -4,7 +4,7 @@ All notable changes to this library are documented in this file.
 ## [6.3.0]
 ### Added
 - BGV coefficient encoding and decoding now support `ring.Poly`. Encoding unsupported input types returns an error.
-- Added secret-key encryption methods that accept a caller-provided PRNG. This methods will be deprecated in the next release to provide a cleaner interface to provide PRNG. 
+- Added secret-key encryption methods that accept a caller-provided PRNG. These methods will be deprecated in the next release to provide a cleaner interface to provide PRNG. 
 
 ### Fixed
 - Corrected complex division when dividing a real value by a complex value.

@@ -35,8 +35,7 @@ checks: check_tools
 		false;\
     fi
 	
-	@STATICCHECKOUT=$$(staticcheck -go 1.24 -checks all ./...); \
-	if [ -z "$$STATICCHECKOUT" ]; then\
+	@if STATICCHECKOUT=$$(staticcheck -checks all ./... 2>&1); then\
         echo "staticcheck: OK";\
 	else \
 		echo "staticcheck: problems in files:";\
@@ -75,10 +74,10 @@ ci_test: checks test_gotest
 EXECUTABLES = goimports staticcheck govulncheck gosec
 .PHONY: get_tools
 get_tools:
-	go install golang.org/x/tools/cmd/goimports@latest
-	go install honnef.co/go/tools/cmd/staticcheck@2025.1.1
-	go install golang.org/x/vuln/cmd/govulncheck@latest
-	go install github.com/securego/gosec/v2/cmd/gosec@latest
+	go install golang.org/x/tools/cmd/goimports@v0.54.0
+	go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+	go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+	go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
 
 .PHONY: check_tools
 check_tools:

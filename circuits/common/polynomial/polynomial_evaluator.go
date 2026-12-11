@@ -215,8 +215,6 @@ func (eval Evaluator[T]) EvaluateGiantStep(i int, giantSteps []int, babySteps []
 
 		odd.Degree = 2*deg - 1
 		babySteps[i] = nil
-
-		i++
 	}
 
 	return

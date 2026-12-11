@@ -82,6 +82,30 @@ As discussed above, the FHE schemes proposed in Lattigo guarantee some notion of
 Circuit privacy usually requires techniques such as noise flooding or rerandomization, which in turn implies a significant loss in performance. 
 
 # Past Vulnerabilities
+### Missing modular reduction in Gaussian sampling (12.2026)
+  - **Issue:** The Gaussian sampler did not reduce sampled values modulo each RNS prime before encoding their sign.
+  - **Impact:**  Samples exceeding a prime could produce out-of-range coefficients or unsigned underflow, altering the intended error distribution. This could undermine confidentiality or statistical guarantees in configurations where the sampling bound exceeds at least one RNS modulus. Update if you use a Gaussian sampling bound larger than any active RNS modulus.
+  - **Versions impacted:** `<= v6.2.0`
+  - **Fixed in:** `v6.3.0`
+  - **Fix:** Reduce magnitudes modulo each prime.
+  - **Reported by:** Salvatore De Simone **@intellotto**, then independently by Amon Koike **@thedaemon-wizard**. 
+
+### Incorrect Gaussian distribution for large samples (12.2026)
+  - **Issue:** For large Gaussian samples, floating-point arithmetic lacked the precision to represent every integer, making some coefficient values impossible or incorrectly weighted.
+  - **Impact:**   Protocols relying on large Gaussian noise for statistical masking or noise flooding therefore cannot assume their claimed hiding guarantees. Update if you use a large Gaussian noise, particularly for noise flooding or statistical masking. 
+  - **Versions impacted:** `<= v6.2.0`
+  - **Fixed in:** `v6.3.0`
+  - **Fix:** For $\sigma \geq 1024$, sampling uses Karney's exact discrete Gaussian algorithm.
+  - **Reported by:** Salvatore De Simone **@intellotto**, then independently by Amon Koike **@thedaemon-wizard**. 
+
+### Overlapping ciphertext and auxiliary moduli (12.2026)
+  - **Issue:** If one of the auxiliary primes in $P$ used for also appeared in $Q$, ciphertexts exposed the encoded plaintext modulo that prime, trivially breaking confidentiality.
+  - **Impact:**  Update if you explicitly supply moduli. Generating both chains together using `LogQ` and `LogP` was unaffected. 
+  - **Versions impacted:** `<= v6.2.0`
+  - **Fixed in:** `v6.3.0`
+  - **Fix:** Reject any overlap between $Q$ and $P$. Affected deployments must replace their parameters and regenerate keys; upgrading does not secure previously exposed material.
+  - **Reported by:** Tye Zasacky **@tzasacky**
+
 ### Wrong level for DenseToSparse Evaluation Key (04.2025)
   - **Severity:** Low
   - **Impact:** A security of 128-bit is not guaranteed if the `EvkDenseToSparse` evaluation key, which is part of the CKKS bootstrapping keys, is used. With the bootstrapping parameters proposed in Lattigo, the security falls to $\approx$ 106 bits of security. This means the vulnerability should not lead to any practical attack. However, anyone using CKKS bootstrapping should update their version of Lattigo and rotate their secret key to go back to 128-bit security. More details can be found [here](https://github.com/tuneinsight/lattigo/releases/tag/v6.1.1). 

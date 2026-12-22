@@ -131,7 +131,7 @@ func getPrecisionStats(params Parameters, encoder *Encoder, decryptor *rlwe.Decr
 		errReal.Sub(valuesHave[i][0], valuesWant[i][0])
 		errImag.Sub(valuesHave[i][1], valuesWant[i][1])
 		errL2.Mul(errReal, errReal)
-		errL2.Add(errL2, tmp.Mul(errReal, errReal))
+		errL2.Add(errL2, tmp.Mul(errImag, errImag))
 
 		log2PrecReal, _ = errReal.Float64()
 		log2PrecImag, _ = errImag.Float64()

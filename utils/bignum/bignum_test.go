@@ -53,3 +53,29 @@ func BenchmarkDivRoundDebug(b *testing.B) {
 		x = int64(math.Round(float64(x / y)))
 	}
 }
+
+func TestMonomialEval(t *testing.T) {
+	tests := []struct {
+		name string
+		x    float64
+		poly []float64
+		want float64
+	}{
+		{"constant", 3, []float64{5}, 5},
+		{"linear", 3, []float64{1, 2}, 7},
+		{"quadratic", 2, []float64{1, 2, 3}, 17},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			poly := make([]*big.Float, len(tc.poly))
+			for i, c := range tc.poly {
+				poly[i] = NewFloat(c, 128)
+			}
+			got, _ := MonomialEval(NewFloat(tc.x, 128), poly).Float64()
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	require.Panics(t, func() { MonomialEval(NewFloat(1, 128), nil) })
+}

@@ -5,14 +5,18 @@ import (
 )
 
 // MonomialEval evaluates y = sum x^i * poly[i].
+// It panics if poly is empty.
 func MonomialEval(x *big.Float, poly []*big.Float) (y *big.Float) {
-	n := len(poly) - 1
+	n := len(poly)
+	if n == 0 {
+		panic("bignum.MonomialEval: empty polynomial")
+	}
 	y = new(big.Float).Set(poly[n-1])
 	for i := n - 2; i >= 0; i-- {
 		y.Mul(y, x)
 		y.Add(y, poly[i])
 	}
-	return
+	return y
 }
 
 // ChebyshevEval evaluates y = sum Ti(x) * poly[i], where T0(x) = 1, T1(x) = (2x-a-b)/(b-a) and T{i+j}(x) = 2TiTj(x)- T|i-j|(x).

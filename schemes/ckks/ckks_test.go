@@ -841,6 +841,27 @@ func testBridge(tc *TestContext, t *testing.T) {
 	})
 }
 
+func TestPrecisionStatsL2(t *testing.T) {
+	params, err := NewParametersFromLiteral(ParametersLiteral{
+		LogN:            10,
+		LogQ:            []int{55, 45},
+		LogDefaultScale: 45,
+	})
+	require.NoError(t, err)
+
+	ecd := NewEncoder(params)
+
+	want := []complex128{1, 2, 3, 4}
+	haveImag := []complex128{1 + 0x1p-20i, 2 + 0x1p-20i, 3 + 0x1p-20i, 4 + 0x1p-20i}
+	haveReal := []complex128{1 + 0x1p-20, 2 + 0x1p-20, 3 + 0x1p-20, 4 + 0x1p-20}
+
+	// The L2 error must account for the imaginary part of the error.
+	for _, have := range [][]complex128{haveImag, haveReal} {
+		stats := GetPrecisionStats(params, ecd, nil, want, have, 0, false)
+		require.InDelta(t, 20, stats.AVGLog2Prec.L2, 1e-6)
+	}
+}
+
 // TestCKKSParamsConstSerialization test detects (fails) if the serialization of [Parameters] has changed.
 // If such a modification is intended, this test must be updated and users notified s.t.
 // old serialized parameters can be converted to the new format.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math/big"
 	"runtime"
 	"slices"
 	"testing"
@@ -307,6 +308,48 @@ func testEvaluatorBvg(tc *TestContext, t *testing.T) {
 		}
 	}
 
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/Add/Ct/Ct/Inplace/Op1", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			values0, _, ciphertext0 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+			values1, _, ciphertext1 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(7), true)
+
+			require.True(t, ciphertext0.Scale.Cmp(ciphertext1.Scale) != 0)
+
+			p0 := ring.Poly{Coeffs: [][]uint64{values0}}
+			p1 := ring.Poly{Coeffs: [][]uint64{values1}}
+
+			require.NoError(t, tc.Evl.Add(ciphertext0, ciphertext1, ciphertext1))
+			tc.Params.RingT().Add(p0, p1, p0)
+
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext1, p0.Coeffs[0], true, t)
+		})
+	}
+
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/Add/Ct/Ct/OutDegree", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			values0, _, ciphertext0 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+			values1, _, ciphertext1 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+
+			p0 := ring.Poly{Coeffs: [][]uint64{values0}}
+			p1 := ring.Poly{Coeffs: [][]uint64{values1}}
+			tc.Params.RingT().Add(p0, p1, p0)
+
+			// An output that previously held a degree-2 ciphertext must not keep its third component.
+			ciphertext2, err := tc.Evl.MulNew(ciphertext0, ciphertext1)
+			require.NoError(t, err)
+			require.Equal(t, 2, ciphertext2.Degree())
+
+			require.NoError(t, tc.Evl.Add(ciphertext0, ciphertext1, ciphertext2))
+			require.Equal(t, 1, ciphertext2.Degree())
+
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext2, p0.Coeffs[0], true, t)
+		})
+	}
+
 	for _, batched := range [2]bool{true, false} {
 		for _, lvl := range testLevel {
 			lvl := lvl
@@ -342,6 +385,42 @@ func testEvaluatorBvg(tc *TestContext, t *testing.T) {
 			tc.Params.RingT().AddScalar(p, scalar, p)
 
 			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext, p.Coeffs[0], true, t)
+		})
+	}
+
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/AddNew/Ct/Scalar/Scale", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			if lvl == 0 {
+				t.Skip("Skipping: Level = 0")
+			}
+
+			p, ciphertext := newRescaledProduct(tc, lvl, t)
+
+			scalar := tc.Params.PlaintextModulus() >> 1
+			tc.Params.RingT().AddScalar(p, scalar, p)
+
+			ciphertext2, err := tc.Evl.AddNew(ciphertext, scalar)
+			require.NoError(t, err)
+			require.Equal(t, 0, ciphertext2.Scale.Cmp(ciphertext.Scale))
+
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext2, p.Coeffs[0], true, t)
+		})
+	}
+
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/Add/Ct/BigInt/OperandUnchanged", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			_, _, ciphertext := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+
+			scalar := new(big.Int).SetUint64(tc.Params.PlaintextModulus() - 1)
+
+			for i := 0; i < 2; i++ {
+				require.NoError(t, tc.Evl.Add(ciphertext, scalar, ciphertext))
+				require.Equal(t, tc.Params.PlaintextModulus()-1, scalar.Uint64())
+			}
 		})
 	}
 
@@ -405,6 +484,48 @@ func testEvaluatorBvg(tc *TestContext, t *testing.T) {
 		}
 	}
 
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/Sub/Ct/Ct/Inplace/Op1", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			values0, _, ciphertext0 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+			values1, _, ciphertext1 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(7), true)
+
+			require.True(t, ciphertext0.Scale.Cmp(ciphertext1.Scale) != 0)
+
+			p0 := ring.Poly{Coeffs: [][]uint64{values0}}
+			p1 := ring.Poly{Coeffs: [][]uint64{values1}}
+
+			require.NoError(t, tc.Evl.Sub(ciphertext0, ciphertext1, ciphertext1))
+			tc.Params.RingT().Sub(p0, p1, p0)
+
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext1, p0.Coeffs[0], true, t)
+		})
+	}
+
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/Sub/Ct/Ct/OutDegree", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			values0, _, ciphertext0 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+			values1, _, ciphertext1 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+
+			p0 := ring.Poly{Coeffs: [][]uint64{values0}}
+			p1 := ring.Poly{Coeffs: [][]uint64{values1}}
+			tc.Params.RingT().Sub(p0, p1, p0)
+
+			// An output that previously held a degree-2 ciphertext must not keep its third component.
+			ciphertext2, err := tc.Evl.MulNew(ciphertext0, ciphertext1)
+			require.NoError(t, err)
+			require.Equal(t, 2, ciphertext2.Degree())
+
+			require.NoError(t, tc.Evl.Sub(ciphertext0, ciphertext1, ciphertext2))
+			require.Equal(t, 1, ciphertext2.Degree())
+
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext2, p0.Coeffs[0], true, t)
+		})
+	}
+
 	for _, batched := range [2]bool{true, false} {
 		for _, lvl := range testLevel {
 			lvl := lvl
@@ -440,6 +561,27 @@ func testEvaluatorBvg(tc *TestContext, t *testing.T) {
 			tc.Params.RingT().SubScalar(p, scalar, p)
 
 			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext, p.Coeffs[0], true, t)
+		})
+	}
+
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/SubNew/Ct/Scalar/Scale", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			if lvl == 0 {
+				t.Skip("Skipping: Level = 0")
+			}
+
+			p, ciphertext := newRescaledProduct(tc, lvl, t)
+
+			scalar := tc.Params.PlaintextModulus() >> 1
+			tc.Params.RingT().SubScalar(p, scalar, p)
+
+			ciphertext2, err := tc.Evl.SubNew(ciphertext, scalar)
+			require.NoError(t, err)
+			require.Equal(t, 0, ciphertext2.Scale.Cmp(ciphertext.Scale))
+
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext2, p.Coeffs[0], true, t)
 		})
 	}
 
@@ -524,6 +666,61 @@ func testEvaluatorBvg(tc *TestContext, t *testing.T) {
 			tc.Params.RingT().MulScalar(p, scalar, p)
 
 			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext, p.Coeffs[0], true, t)
+		})
+	}
+
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/MulNew/Ct/Scalar/Scale", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			if lvl == 0 {
+				t.Skip("Skipping: Level = 0")
+			}
+
+			scalar := tc.Params.PlaintextModulus() >> 1
+
+			for _, mul := range []func(*rlwe.Ciphertext, rlwe.Operand) (*rlwe.Ciphertext, error){tc.Evl.MulNew, tc.Evl.MulRelinNew} {
+				p, ciphertext := newRescaledProduct(tc, lvl, t)
+				tc.Params.RingT().MulScalar(p, scalar, p)
+
+				ciphertext2, err := mul(ciphertext, scalar)
+				require.NoError(t, err)
+				require.Equal(t, 0, ciphertext2.Scale.Cmp(ciphertext.Scale))
+
+				VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext2, p.Coeffs[0], true, t)
+			}
+		})
+	}
+
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/Mul/Ct/BigInt/OperandUnchanged", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			_, _, ciphertext := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+
+			scalar := new(big.Int).SetUint64(tc.Params.PlaintextModulus() - 1)
+
+			require.NoError(t, tc.Evl.Mul(ciphertext, scalar, ciphertext))
+			require.Equal(t, tc.Params.PlaintextModulus()-1, scalar.Uint64())
+		})
+	}
+
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/Mul/Ct/Ct/OutDegree", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			_, _, ciphertext0 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+			_, _, ciphertext1 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(7), true)
+
+			for _, d := range []int{0, 1, 2, 3} {
+				ciphertext2 := NewCiphertext(tc.Params, d, lvl)
+				require.NoError(t, tc.Evl.Mul(ciphertext0, ciphertext1, ciphertext2))
+				require.Equal(t, 2, ciphertext2.Degree())
+
+				ciphertext2 = NewCiphertext(tc.Params, d, lvl)
+				require.NoError(t, tc.Evl.MulRelin(ciphertext0, ciphertext1, ciphertext2))
+				require.Equal(t, 1, ciphertext2.Degree())
+			}
 		})
 	}
 
@@ -724,6 +921,27 @@ func testEvaluatorBvg(tc *TestContext, t *testing.T) {
 		})
 	}
 
+	for _, lvl := range testLevel {
+		lvl := lvl
+		t.Run(name("Evaluator/MulThenAdd/Ct/Ct/OutDegree", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			_, _, ciphertext0 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+			_, _, ciphertext1 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+
+			// The output accumulates the result: its degree is increased if needed but never reduced.
+			for _, c := range []struct {
+				op        func(*rlwe.Ciphertext, rlwe.Operand, *rlwe.Ciphertext) error
+				minDegree int
+			}{{tc.Evl.MulThenAdd, 2}, {tc.Evl.MulRelinThenAdd, 1}} {
+				for _, d := range []int{0, 1, 2, 3} {
+					ciphertext2 := NewCiphertext(tc.Params, d, lvl)
+					require.NoError(t, c.op(ciphertext0, ciphertext1, ciphertext2))
+					require.Equal(t, max(d, c.minDegree), ciphertext2.Degree())
+				}
+			}
+		})
+	}
+
 	for _, lvl := range testLevel[:] {
 		lvl := lvl
 		t.Run(name("Evaluator/Rescale", tc, lvl), func(t *testing.T) {
@@ -774,6 +992,43 @@ func testEvaluatorBvg(tc *TestContext, t *testing.T) {
 			} else {
 				require.NotNil(t, tc.Evl.Rescale(ciphertext0, ciphertext0))
 			}
+		})
+	}
+
+	for _, lvl := range testLevel[:] {
+		lvl := lvl
+		t.Run(name("Evaluator/Rescale/OutDegree", tc, lvl), func(t *testing.T) {
+			t.Parallel()
+			if lvl == 0 {
+				t.Skip("Skipping: Level = 0")
+			}
+
+			values0, _, ciphertext0 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+			values1, _, ciphertext1 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(7), true)
+
+			p0 := ring.Poly{Coeffs: [][]uint64{values0}}
+			p1 := ring.Poly{Coeffs: [][]uint64{values1}}
+			tc.Params.RingT().MulCoeffsBarrett(p0, p1, p0)
+
+			// Degree 2 input, degree 1 output
+			ciphertext2, err := tc.Evl.MulNew(ciphertext0, ciphertext1)
+			require.NoError(t, err)
+
+			ciphertext3 := NewCiphertext(tc.Params, 1, lvl)
+			require.NoError(t, tc.Evl.Rescale(ciphertext2, ciphertext3))
+			require.Equal(t, 2, ciphertext3.Degree())
+
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext3, p0.Coeffs[0], true, t)
+
+			// Degree 1 input, degree 2 output
+			ciphertext2, err = tc.Evl.MulRelinNew(ciphertext0, ciphertext1)
+			require.NoError(t, err)
+
+			ciphertext3 = NewCiphertext(tc.Params, 2, lvl)
+			require.NoError(t, tc.Evl.Rescale(ciphertext2, ciphertext3))
+			require.Equal(t, 1, ciphertext3.Degree())
+
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, ciphertext3, p0.Coeffs[0], true, t)
 		})
 	}
 
@@ -1154,3 +1409,20 @@ var (
 
 	testParams = []ParametersLiteral{testInsecure}
 )
+
+// newRescaledProduct returns the plaintext values and a ciphertext of the rescaled product of two
+// random vectors, whose scale differs from the default scale.
+func newRescaledProduct(tc *TestContext, lvl int, t *testing.T) (p ring.Poly, ct *rlwe.Ciphertext) {
+	values0, _, ciphertext0 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(3), true)
+	values1, _, ciphertext1 := NewTestVector(tc.Params, tc.Ecd, tc.Enc, lvl, tc.Params.NewScale(7), true)
+
+	p = ring.Poly{Coeffs: [][]uint64{values0}}
+	tc.Params.RingT().MulCoeffsBarrett(p, ring.Poly{Coeffs: [][]uint64{values1}}, p)
+
+	ct, err := tc.Evl.MulRelinNew(ciphertext0, ciphertext1)
+	require.NoError(t, err)
+	require.NoError(t, tc.Evl.Rescale(ct, ct))
+	require.True(t, ct.Scale.Cmp(tc.Params.NewScale(1)) != 0)
+
+	return p, ct
+}

@@ -119,6 +119,8 @@ func (eval Evaluator) WithKey(evk rlwe.EvaluationKeySet) *Evaluator {
 // be automatically carried out to ensure that addition is performed between operands of the same scale.
 // This scale matching operation will increase the noise by a small factor.
 // For this reason it is preferable to ensure that all operands are already at the same scale when calling this method.
+//
+// The degree of opOut will be set to max(op0.Degree(), op1.Degree()), where scalars and vectors have degree 0.
 func (eval Evaluator) Add(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ciphertext) (err error) {
 
 	ringQ := eval.parameters.RingQ()
@@ -126,12 +128,13 @@ func (eval Evaluator) Add(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ci
 	switch op1 := op1.(type) {
 	case rlwe.ElementInterface[ring.Poly]:
 
-		degree, level, err := eval.InitOutputBinaryOp(op0.El(), op1.El(), op0.Degree()+op1.Degree(), opOut.El())
+		_, level, err := eval.InitOutputBinaryOp(op0.El(), op1.El(), op0.Degree()+op1.Degree(), opOut.El())
 		if err != nil {
 			return fmt.Errorf("cannot Add: %w", err)
 		}
 
-		opOut.Resize(degree, level)
+		// The result has the degree of the largest input: a larger opOut would keep stale components.
+		opOut.Resize(utils.Max(op0.Degree(), op1.Degree()), level)
 
 		if op0.Scale.Cmp(op1.El().Scale) == 0 {
 			eval.evaluateInPlace(level, op0, op1.El(), opOut, ringQ.AtLevel(level).Add)
@@ -150,8 +153,8 @@ func (eval Evaluator) Add(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ci
 
 		TBig := eval.parameters.RingT().ModulusAtLevel[0]
 
-		// Sets op1 to the scale of op0
-		op1.Mul(op1, new(big.Int).SetUint64(op0.Scale.Uint64()))
+		// Sets op1 to the scale of op0 (on a copy, to leave the caller's value untouched)
+		op1 = new(big.Int).Mul(op1, new(big.Int).SetUint64(op0.Scale.Uint64()))
 
 		op1.Mod(op1, TBig)
 
@@ -170,6 +173,8 @@ func (eval Evaluator) Add(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ci
 				opOut.Value[i].CopyLvl(level, op0.Value[i])
 			}
 		}
+
+		opOut.Scale = op0.Scale
 
 	case uint64:
 		return eval.Add(op0, new(big.Int).SetUint64(op1), opOut)
@@ -228,6 +233,17 @@ func (eval Evaluator) matchScaleThenEvaluateInPlace(level int, el0 *rlwe.Ciphert
 
 	r0, r1, _ := eval.matchScalesBinary(el0.Scale.Uint64(), el1.Scale.Uint64())
 
+	// opOut is written before el1 is read: works on a copy of el1's components if they alias opOut.
+	el1Value := el1.Value
+	if elOut.El() == el1 {
+		buff := eval.pool.GetBuffCt(el1.Degree(), level)
+		defer eval.pool.RecycleBuffCt(buff)
+		for i := range el1.Value {
+			buff.Value[i].CopyLvl(level, el1.Value[i])
+		}
+		el1Value = buff.Value
+	}
+
 	for i := range el0.Value {
 		eval.parameters.RingQ().AtLevel(level).MulScalar(el0.Value[i], r0, elOut.Value[i])
 	}
@@ -236,8 +252,8 @@ func (eval Evaluator) matchScaleThenEvaluateInPlace(level int, el0 *rlwe.Ciphert
 		elOut.Value[i].Zero()
 	}
 
-	for i := range el1.Value {
-		evaluate(el1.Value[i], r1, elOut.Value[i])
+	for i := range el1Value {
+		evaluate(el1Value[i], r1, elOut.Value[i])
 	}
 
 	elOut.Scale = el0.Scale.Mul(eval.parameters.NewScale(r0))
@@ -284,17 +300,20 @@ func (eval Evaluator) AddNew(op0 *rlwe.Ciphertext, op1 rlwe.Operand) (opOut *rlw
 // be automatically carried out to ensure that the subtraction is performed between operands of the same scale.
 // This scale matching operation will increase the noise by a small factor.
 // For this reason it is preferable to ensure that all operands are already at the same scale when calling this method.
+//
+// The degree of opOut will be set to max(op0.Degree(), op1.Degree()), where scalars and vectors have degree 0.
 func (eval Evaluator) Sub(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ciphertext) (err error) {
 
 	switch op1 := op1.(type) {
 	case rlwe.ElementInterface[ring.Poly]:
 
-		degree, level, err := eval.InitOutputBinaryOp(op0.El(), op1.El(), op0.Degree()+op1.Degree(), opOut.El())
+		_, level, err := eval.InitOutputBinaryOp(op0.El(), op1.El(), op0.Degree()+op1.Degree(), opOut.El())
 		if err != nil {
 			return fmt.Errorf("cannot Sub: %w", err)
 		}
 
-		opOut.Resize(degree, level)
+		// The result has the degree of the largest input: a larger opOut would keep stale components.
+		opOut.Resize(utils.Max(op0.Degree(), op1.Degree()), level)
 
 		ringQ := eval.parameters.RingQ()
 
@@ -375,7 +394,7 @@ func (eval Evaluator) DropLevel(op0 *rlwe.Ciphertext, levels int) {
 // This tensoring increases the noise by a multiplicative factor of the plaintext and noise norms of the operands and will usually
 // require to be followed by a rescaling operation to avoid an exponential growth of the noise from subsequent multiplications.
 // The procedure will return an error if either op0 or op1 are have a degree higher than 1.
-// The procedure will return an error if opOut.Degree != op0.Degree + op1.Degree.
+// The degree of opOut will be set to op0.Degree() + op1.Degree(), where scalars and vectors have degree 0.
 //
 // inputs:
 //   - op0: an *[rlwe.Ciphertext]
@@ -424,7 +443,7 @@ func (eval Evaluator) Mul(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ci
 
 		TBig := eval.parameters.RingT().ModulusAtLevel[0]
 
-		op1.Mod(op1, TBig)
+		op1 = new(big.Int).Mod(op1, TBig)
 
 		// If op1 > T/2 then subtract T to minimize the noise
 		if op1.Cmp(new(big.Int).Rsh(TBig, 1)) == 1 {
@@ -434,6 +453,8 @@ func (eval Evaluator) Mul(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ci
 		for i := 0; i < op0.Degree()+1; i++ {
 			ringQ.MulScalarBigint(op0.Value[i], op1, opOut.Value[i])
 		}
+
+		opOut.Scale = op0.Scale
 
 	case uint64:
 		return eval.Mul(op0, new(big.Int).SetUint64(op1), opOut)
@@ -512,7 +533,7 @@ func (eval Evaluator) MulNew(op0 *rlwe.Ciphertext, op1 rlwe.Operand) (opOut *rlw
 // opOut. This tensoring increases the noise by a multiplicative factor of the plaintext and noise norms of the operands and will usually
 // require to be followed by a rescaling operation to avoid an exponential growth of the noise from subsequent multiplications.
 // The procedure will return an error if either op0.Degree or op1.Degree > 1.
-// The procedure will return an error if opOut.Degree != op0.Degree + op1.Degree.
+// The degree of opOut will be set to 1 if op1 is an [rlwe.ElementInterface][[ring.Poly]], and to op0.Degree() otherwise.
 // The procedure will return an error if the evaluator was not created with an relinearization key.
 //
 // inputs:
@@ -609,9 +630,6 @@ func (eval Evaluator) tensorStandard(op0 *rlwe.Ciphertext, op1 *rlwe.Element[rin
 		c01 = poolQ.GetBuffPoly()
 		defer poolQ.RecycleBuffPoly(c01)
 
-		c0 = opOut.Value[0]
-		c1 = opOut.Value[1]
-
 		if !relin {
 			opOut.Resize(2, opOut.Level())
 			c2 = opOut.Value[2]
@@ -621,6 +639,10 @@ func (eval Evaluator) tensorStandard(op0 *rlwe.Ciphertext, op1 *rlwe.Element[rin
 			defer poolQ.RecycleBuffPoly(buffq)
 			c2 = *buffq
 		}
+
+		// Must be retrieved after the resize
+		c0 = opOut.Value[0]
+		c1 = opOut.Value[1]
 
 		// Avoid overwriting if the second input is the output
 		var tmp0, tmp1 *rlwe.Element[ring.Poly]
@@ -1072,6 +1094,7 @@ func (eval Evaluator) quantize(level, levelQMul int, c2Q1, c2Q2 ring.Poly) {
 // MulThenAdd multiplies op0 with op1 using standard tensoring and without relinearization, and adds the result on opOut.
 // The procedure will return an error if either op0.Degree() or op1.Degree() > 1.
 // The procedure will return an error if either op0 == opOut or op1 == opOut.
+// The degree of opOut is increased to op0.Degree() + op1.Degree() if it is lower, and left unchanged otherwise.
 //
 // inputs:
 //   - op0: an *[rlwe.Ciphertext]
@@ -1123,12 +1146,12 @@ func (eval Evaluator) MulThenAdd(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *
 		if op0.Scale.Cmp(opOut.Scale) != 0 {
 			ratio := ring.ModExp(op0.Scale.Uint64(), s.Modulus-2, s.Modulus)
 			ratio = ring.BRed(ratio, opOut.Scale.Uint64(), s.Modulus, s.BRedConstant)
-			op1.Mul(op1, new(big.Int).SetUint64(ratio))
+			op1 = new(big.Int).Mul(op1, new(big.Int).SetUint64(ratio))
 		}
 
 		TBig := eval.parameters.RingT().ModulusAtLevel[0]
 
-		op1.Mod(op1, TBig)
+		op1 = new(big.Int).Mod(op1, TBig)
 
 		// If op1 > T/2 then subtract T to minimize the noise
 		if op1.Cmp(new(big.Int).Rsh(TBig, 1)) == 1 {
@@ -1189,6 +1212,7 @@ func (eval Evaluator) MulThenAdd(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *
 // MulRelinThenAdd multiplies op0 with op1 using standard tensoring and with relinearization, and adds the result on opOut.
 // The procedure will return an error if either op0.Degree() or op1.Degree() > 1.
 // The procedure will return an error if either op0 == opOut or op1 == opOut.
+// The degree of opOut is increased to 1 if it is lower, and left unchanged otherwise.
 //
 // inputs:
 //   - op0: an *[rlwe.Ciphertext]
@@ -1246,11 +1270,9 @@ func (eval Evaluator) mulRelinThenAdd(op0 *rlwe.Ciphertext, op1 *rlwe.Element[ri
 		c01 = poolQ.GetBuffPoly()
 		defer poolQ.RecycleBuffPoly(c01)
 
-		c0 = opOut.Value[0]
-		c1 = opOut.Value[1]
-
+		// opOut accumulates the result: it keeps its degree if it is larger than the one of the result.
 		if !relin {
-			opOut.Resize(2, level)
+			opOut.Resize(utils.Max(2, opOut.Degree()), level)
 			c2 = opOut.Value[2]
 		} else {
 			opOut.Resize(utils.Max(1, opOut.Degree()), level)
@@ -1258,6 +1280,10 @@ func (eval Evaluator) mulRelinThenAdd(op0 *rlwe.Ciphertext, op1 *rlwe.Element[ri
 			defer poolQ.RecycleBuffPoly(buffQ)
 			c2 = *buffQ
 		}
+
+		// Must be retrieved after the resize
+		c0 = opOut.Value[0]
+		c1 = opOut.Value[1]
 
 		tmp0, tmp1 := op0.El(), op1.El()
 
@@ -1357,6 +1383,7 @@ func (eval Evaluator) mulRelinThenAdd(op0 *rlwe.Ciphertext, op1 *rlwe.Element[ri
 //   - op0.Level() == 0 (the input ciphertext is already at the last prime)
 //   - opOut.Level() < op0.Level() - 1 (not enough space to store the result)
 //
+// The degree of opOut will be updated to op0.Degree(), and its level to op0.Level() - 1.
 // The scale of opOut will be updated to op0.Scale * qi^{-1} mod PlaintextModulus where qi is the prime consumed by
 // the rescaling operation.
 // Note that if the evaluator has been instantiated as scale-invariant (BFV-style), then Rescale is a nop.
@@ -1381,7 +1408,9 @@ func (eval Evaluator) Rescale(op0, opOut *rlwe.Ciphertext) (err error) {
 	level := op0.Level()
 	ringQ := eval.parameters.RingQ().AtLevel(level)
 
-	for i := range opOut.Value {
+	opOut.Resize(op0.Degree(), opOut.Level())
+
+	for i := range op0.Value {
 		ringQ.DivRoundByLastModulusNTT(op0.Value[i], opOut.Value[i])
 	}
 

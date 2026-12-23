@@ -1312,3 +1312,23 @@ func testMarshaller(tc *TestContext, t *testing.T) {
 		buffer.RequireSerializerCorrect(t, &m)
 	})
 }
+
+func TestScaleUnmarshalJSONInvalid(t *testing.T) {
+	for _, in := range []string{
+		`{}`,
+		`{"Value":"1.0e+00"}`,
+		`{"Mod":"1.0e+00"}`,
+		`{"Value":"abc","Mod":"0"}`,
+		`{"Value":"1.0e+00","Mod":"abc"}`,
+	} {
+		var s Scale
+		require.Error(t, s.UnmarshalJSON([]byte(in)), in)
+	}
+
+	s := NewScale(1 << 40)
+	b, err := s.MarshalJSON()
+	require.NoError(t, err)
+	var s2 Scale
+	require.NoError(t, s2.UnmarshalJSON(b))
+	require.Equal(t, 0, s.Value.Cmp(&s2.Value))
+}

@@ -81,6 +81,9 @@ As discussed above, the FHE schemes proposed in Lattigo guarantee some notion of
 
 Circuit privacy usually requires techniques such as noise flooding or rerandomization, which in turn implies a significant loss in performance. 
 
+## Deserialization of Untrusted Inputs
+Lattigo assumes that serialized objects (ciphertexts, keys, parameters…) are honestly generated, which follows from the IND-CPA threat model supported by the library. Deserialization does not bound the allocations made from the length fields read from the input. Since Lattigo objects can legitimately be very large, no fixed size limit can be enforced by the library. Applications reading data from untrusted sources should authenticate it (see the recommendations above) and limit the size of the inputs they pass to Lattigo (e.g. with `io.LimitReader`).
+
 # Past Vulnerabilities
 ### Missing modular reduction in Gaussian sampling (12.2026)
   - **Issue:** The Gaussian sampler did not reduce sampled values modulo each RNS prime before encoding their sign.

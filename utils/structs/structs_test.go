@@ -71,3 +71,14 @@ func testMatrix[T constraints.Float | constraints.Integer](t *testing.T) {
 	require.NoError(t, vNew.UnmarshalBinary(data))
 	require.True(t, cmp.Equal(v, vNew)) // also tests Equatable
 }
+
+func TestStructsNegativeSize(t *testing.T) {
+	// Length field is negative once converted to int.
+	data := []byte{0, 0, 0, 0, 0, 0, 0, 0x80}
+
+	var v Vector[uint64]
+	require.Error(t, v.UnmarshalBinary(data))
+
+	var m Matrix[uint16]
+	require.Error(t, m.UnmarshalBinary(data))
+}

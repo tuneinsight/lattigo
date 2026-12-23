@@ -118,6 +118,9 @@ func (m Matrix[T]) WriteTo(w io.Writer) (n int64, err error) {
 //     first wrap io.Reader in a pre-allocated bufio.Reader.
 //   - When reading from a var b []byte, it is preferable to pass a buffer.NewBuffer(b)
 //     as w (see lattigo/utils/buffer/buffer.go).
+//
+// The length fields read from r are trusted and allocations are not bounded: callers reading
+// untrusted data should limit the input size beforehand (e.g. with io.LimitReader).
 func (m *Matrix[T]) ReadFrom(r io.Reader) (n int64, err error) {
 
 	switch r := r.(type) {
@@ -129,6 +132,10 @@ func (m *Matrix[T]) ReadFrom(r io.Reader) (n int64, err error) {
 
 		if n, err = buffer.ReadAsUint64[int](r, &size); err != nil {
 			return int64(n), fmt.Errorf("buffer.ReadAsUint64[int]: %w", err)
+		}
+
+		if size < 0 {
+			return n, fmt.Errorf("invalid matrix size %d", size)
 		}
 
 		if cap(*m) < size {

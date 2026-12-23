@@ -350,6 +350,35 @@ func testEvaluatorAdd(tc *TestContext, t *testing.T) {
 		VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, values1, ciphertext1, tc.Params.LogDefaultScale(), 0, *printPrecisionStats, t)
 	})
 
+	t.Run(name("Evaluator/AddSub/Ct/StaleComponent", tc), func(t *testing.T) {
+		t.Parallel()
+
+		values1, _, ciphertext1 := tc.NewTestVector(-1-1i, 1+1i)
+		values2, _, ciphertext2 := tc.NewTestVector(-1-1i, 1+1i)
+
+		sums := make([]*bignum.Complex, len(values1))
+		diffs := make([]*bignum.Complex, len(values1))
+		for i := range values1 {
+			sums[i] = bignum.NewComplex().Add(values1[i], values2[i])
+			diffs[i] = bignum.NewComplex().Sub(values1[i], values2[i])
+		}
+
+		// An output that previously held a degree-2 ciphertext must not keep its third component.
+		for _, c := range []struct {
+			op   func(*rlwe.Ciphertext, rlwe.Operand, *rlwe.Ciphertext) error
+			want []*bignum.Complex
+		}{{tc.Evl.Add, sums}, {tc.Evl.Sub, diffs}} {
+			buf, err := tc.Evl.MulNew(ciphertext1, ciphertext2)
+			require.NoError(t, err)
+			require.Equal(t, 2, buf.Degree())
+
+			require.NoError(t, c.op(ciphertext1, ciphertext2, buf))
+			require.Equal(t, 1, buf.Degree())
+
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, c.want, buf, tc.Params.LogDefaultScale(), 0, *printPrecisionStats, t)
+		}
+	})
+
 	t.Run(name("Evaluator/Add/Pt", tc), func(t *testing.T) {
 		t.Parallel()
 
@@ -379,6 +408,40 @@ func testEvaluatorAdd(tc *TestContext, t *testing.T) {
 		require.NoError(t, tc.Evl.Add(ciphertext, constant, ciphertext))
 
 		VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, values, ciphertext, tc.Params.LogDefaultScale(), 0, *printPrecisionStats, t)
+	})
+
+	t.Run(name("Evaluator/AddNewSubNew/Ct/Scalar/Scale", tc), func(t *testing.T) {
+		t.Parallel()
+
+		values, _, ciphertext := tc.NewTestVector(-1-1i, 1+1i)
+
+		// After a multiplication and a rescale, the scale differs from the default scale.
+		var err error
+		ciphertext, err = tc.Evl.MulRelinNew(ciphertext, ciphertext)
+		require.NoError(t, err)
+		require.NoError(t, tc.Evl.Rescale(ciphertext, ciphertext))
+		require.NotEqual(t, 0, ciphertext.Scale.Cmp(tc.Params.DefaultScale()))
+
+		constant := randomConst(tc.Params.RingType(), tc.Ecd.Prec(), -1+1i, -1+1i)
+
+		cmul := bignum.NewComplexMultiplier()
+		sums := make([]*bignum.Complex, len(values))
+		diffs := make([]*bignum.Complex, len(values))
+		for i := range values {
+			cmul.Mul(values[i], values[i], values[i])
+			sums[i] = bignum.NewComplex().Add(values[i], constant)
+			diffs[i] = bignum.NewComplex().Sub(values[i], constant)
+		}
+
+		sum, err := tc.Evl.AddNew(ciphertext, constant)
+		require.NoError(t, err)
+		require.Equal(t, 0, sum.Scale.Cmp(ciphertext.Scale))
+		VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, sums, sum, tc.Params.LogDefaultScale(), 0, *printPrecisionStats, t)
+
+		diff, err := tc.Evl.SubNew(ciphertext, constant)
+		require.NoError(t, err)
+		require.Equal(t, 0, diff.Scale.Cmp(ciphertext.Scale))
+		VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, diffs, diff, tc.Params.LogDefaultScale(), 0, *printPrecisionStats, t)
 	})
 
 	t.Run(name("Evaluator/Add/Vector", tc), func(t *testing.T) {
@@ -532,6 +595,49 @@ func testEvaluatorRescale(tc *TestContext, t *testing.T) {
 }
 
 func testEvaluatorMul(tc *TestContext, t *testing.T) {
+
+	t.Run(name("Evaluator/Mul/OutDegreeIsSet", tc), func(t *testing.T) {
+		t.Parallel()
+
+		values1, _, ciphertext1 := tc.NewTestVector(-1-1i, 1+1i)
+		values2, _, ciphertext2 := tc.NewTestVector(-1-1i, 1+1i)
+
+		cmul := bignum.NewComplexMultiplier()
+		for i := range values1 {
+			cmul.Mul(values1[i], values2[i], values1[i])
+		}
+
+		for _, d := range []int{0, 1, 2, 3} {
+			out := NewCiphertext(tc.Params, d, ciphertext1.Level())
+			require.NoError(t, tc.Evl.Mul(ciphertext1, ciphertext2, out))
+			require.Equal(t, 2, out.Degree())
+
+			out = NewCiphertext(tc.Params, d, ciphertext1.Level())
+			require.NoError(t, tc.Evl.MulRelin(ciphertext1, ciphertext2, out))
+			require.Equal(t, 1, out.Degree())
+			VerifyTestVectors(tc.Params, tc.Ecd, tc.Dec, values1, out, tc.Params.LogDefaultScale(), 0, *printPrecisionStats, t)
+		}
+	})
+
+	t.Run(name("Evaluator/MulThenAdd/OutDegreeNotReduced", tc), func(t *testing.T) {
+		t.Parallel()
+
+		_, _, ciphertext1 := tc.NewTestVector(-1-1i, 1+1i)
+		_, _, ciphertext2 := tc.NewTestVector(-1-1i, 1+1i)
+
+		// The output accumulates the result: its degree is increased if needed but never reduced.
+		for _, c := range []struct {
+			op        func(*rlwe.Ciphertext, rlwe.Operand, *rlwe.Ciphertext) error
+			minDegree int
+		}{{tc.Evl.MulThenAdd, 2}, {tc.Evl.MulRelinThenAdd, 1}} {
+			for _, d := range []int{0, 1, 2, 3} {
+				out := NewCiphertext(tc.Params, d, ciphertext1.Level())
+				out.Scale = ciphertext1.Scale.Mul(ciphertext2.Scale)
+				require.NoError(t, c.op(ciphertext1, ciphertext2, out))
+				require.Equal(t, max(d, c.minDegree), out.Degree())
+			}
+		}
+	})
 
 	t.Run(name("Evaluator/MulNew/Ct/Pt", tc), func(t *testing.T) {
 		t.Parallel()

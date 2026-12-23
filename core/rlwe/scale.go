@@ -229,18 +229,20 @@ func (s *Scale) UnmarshalJSON(p []byte) (err error) {
 	}
 
 	s.Value.SetPrec(ScalePrecision)
-	s.Value.SetString(aux.Value)
+	_, ok := s.Value.SetString(aux.Value)
+	if !ok {
+		return fmt.Errorf("Scale: UnmarshalJSON: invalid Value %q", aux.Value)
+	}
 
-	mod, bool := new(big.Float).SetString(aux.Mod)
+	mod, ok := new(big.Float).SetString(aux.Mod)
+	if !ok {
+		return fmt.Errorf("Scale: UnmarshalJSON: invalid Mod %q", aux.Mod)
+	}
 
 	if mod.Cmp(new(big.Float)) != 0 {
 
 		if s.Mod == nil {
 			s.Mod = new(big.Int)
-		}
-
-		if !bool {
-			return fmt.Errorf("Scale: UnmarshalJSON: s.Mod != exact")
 		}
 
 		mod.Int(s.Mod)

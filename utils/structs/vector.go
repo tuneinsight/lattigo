@@ -159,6 +159,9 @@ func (v Vector[T]) WriteTo(w io.Writer) (n int64, err error) {
 //     first wrap io.Reader in a pre-allocated bufio.Reader.
 //   - When reading from a var b []byte, it is preferable to pass a buffer.NewBuffer(b)
 //     as w (see lattigo/utils/buffer/buffer.go).
+//
+// The length fields read from r are trusted and allocations are not bounded: callers reading
+// untrusted data should limit the input size beforehand (e.g. with io.LimitReader).
 func (v *Vector[T]) ReadFrom(r io.Reader) (n int64, err error) {
 
 	switch r := r.(type) {
@@ -173,6 +176,10 @@ func (v *Vector[T]) ReadFrom(r io.Reader) (n int64, err error) {
 		}
 
 		n += inc
+
+		if size < 0 {
+			return n, fmt.Errorf("invalid vector size %d", size)
+		}
 
 		if cap(*v) < size {
 			*v = make([]T, size)

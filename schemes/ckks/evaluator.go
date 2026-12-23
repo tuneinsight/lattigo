@@ -47,6 +47,7 @@ func (eval Evaluator) GetRLWEParameters() *rlwe.Parameters {
 //   - complex128, float64, int, int64, uint, uint64, *[big.Int], *[big.Float], *[bignum.Complex]
 //   - []complex128, []float64, []*[big.Float] or []*[bignum.Complex] of size at most params.MaxSlots()
 //
+// The degree of opOut will be set to max(op0.Degree(), op1.Degree()), where scalars and vectors have degree 0.
 // Passing an invalid type will return an error.
 func (eval Evaluator) Add(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ciphertext) (err error) {
 
@@ -54,12 +55,13 @@ func (eval Evaluator) Add(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ci
 	case rlwe.ElementInterface[ring.Poly]:
 
 		// Checks operand validity and retrieves minimum level
-		degree, level, err := eval.InitOutputBinaryOp(op0.El(), op1.El(), op0.Degree()+op1.Degree(), opOut.El())
+		_, level, err := eval.InitOutputBinaryOp(op0.El(), op1.El(), op0.Degree()+op1.Degree(), opOut.El())
 		if err != nil {
 			return fmt.Errorf("cannot Add: %w", err)
 		}
 
-		opOut.Resize(degree, level)
+		// The result has the degree of the largest input: a larger opOut would keep stale components.
+		opOut.Resize(utils.Max(op0.Degree(), op1.Degree()), level)
 
 		// Generic inplace evaluation
 		eval.evaluateInPlace(level, op0, op1.El(), opOut, eval.GetParameters().RingQ().AtLevel(level).Add)
@@ -84,6 +86,8 @@ func (eval Evaluator) Add(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ci
 				opOut.Value[i].CopyLvl(level, op0.Value[i]) // Resize step ensures identical size
 			}
 		}
+
+		opOut.Scale = op0.Scale
 
 	case []complex128, []float64, []*big.Float, []*bignum.Complex:
 
@@ -132,6 +136,7 @@ func (eval Evaluator) AddNew(op0 *rlwe.Ciphertext, op1 rlwe.Operand) (opOut *rlw
 //   - complex128, float64, int, int64, uint, uint64, *[big.Int], *[big.Float], *[bignum.Complex]
 //   - []complex128, []float64, []*[big.Float] or []*[bignum.Complex] of size at most params.MaxSlots()
 //
+// The degree of opOut will be set to max(op0.Degree(), op1.Degree()), where scalars and vectors have degree 0.
 // Passing an invalid type will return an error.
 func (eval Evaluator) Sub(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ciphertext) (err error) {
 
@@ -139,12 +144,13 @@ func (eval Evaluator) Sub(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ci
 	case rlwe.ElementInterface[ring.Poly]:
 
 		// Checks operand validity and retrieves minimum level
-		degree, level, err := eval.InitOutputBinaryOp(op0.El(), op1.El(), op0.Degree()+op1.Degree(), opOut.El())
+		_, level, err := eval.InitOutputBinaryOp(op0.El(), op1.El(), op0.Degree()+op1.Degree(), opOut.El())
 		if err != nil {
 			return fmt.Errorf("cannot Sub: %w", err)
 		}
 
-		opOut.Resize(degree, level)
+		// The result has the degree of the largest input: a larger opOut would keep stale components.
+		opOut.Resize(utils.Max(op0.Degree(), op1.Degree()), level)
 
 		// Generic inplace evaluation
 		eval.evaluateInPlace(level, op0, op1.El(), opOut, eval.GetParameters().RingQ().AtLevel(level).Sub)
@@ -175,6 +181,8 @@ func (eval Evaluator) Sub(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ci
 				opOut.Value[i].CopyLvl(level, op0.Value[i]) // Resize step ensures identical size
 			}
 		}
+
+		opOut.Scale = op0.Scale
 
 	case []complex128, []float64, []*big.Float, []*bignum.Complex:
 
@@ -609,7 +617,7 @@ func (eval Evaluator) MulNew(op0 *rlwe.Ciphertext, op1 rlwe.Operand) (opOut *rlw
 //
 // If op1.(type) == [rlwe.ElementInterface][[ring.Poly]]:
 //   - The procedure will return an error if either op0 or op1 are have a degree higher than 1.
-//   - The procedure will return an error if opOut.Degree != op0.Degree + op1.Degree.
+//   - The degree of opOut will be set to op0.Degree() + op1.Degree().
 func (eval Evaluator) Mul(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ciphertext) (err error) {
 	switch op1 := op1.(type) {
 	case rlwe.ElementInterface[ring.Poly]:
@@ -737,7 +745,7 @@ func (eval Evaluator) MulRelinNew(op0 *rlwe.Ciphertext, op1 rlwe.Operand) (opOut
 // Passing an invalid type will return an error.
 //
 // The procedure will return an error if either op0.Degree or op1.Degree > 1.
-// The procedure will return an error if opOut.Degree != op0.Degree + op1.Degree.
+// The degree of opOut will be set to 1 if op1 is an [rlwe.ElementInterface][[ring.Poly]], and to op0.Degree() otherwise.
 // The procedure will return an error if the evaluator was not created with an relinearization key.
 func (eval Evaluator) MulRelin(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ciphertext) (err error) {
 	switch op1 := op1.(type) {
@@ -782,9 +790,6 @@ func (eval Evaluator) mulRelin(op0 *rlwe.Ciphertext, op1 *rlwe.Element[ring.Poly
 		c00 = *buffQ0
 		c01 = *buffQ1
 
-		c0 = opOut.Value[0]
-		c1 = opOut.Value[1]
-
 		if !relin {
 			opOut.El().Resize(2, level)
 			c2 = opOut.Value[2]
@@ -795,6 +800,10 @@ func (eval Evaluator) mulRelin(op0 *rlwe.Ciphertext, op1 *rlwe.Element[ring.Poly
 			opOut.El().Resize(1, level)
 			c2 = *buffQ2
 		}
+
+		// Must be retrieved after the resize
+		c0 = opOut.Value[0]
+		c1 = opOut.Value[1]
 
 		// Avoid overwriting if the second input is the output
 		var tmp0, tmp1 *rlwe.Element[ring.Poly]
@@ -904,8 +913,9 @@ func (eval Evaluator) mulRelin(op0 *rlwe.Ciphertext, op1 *rlwe.Element[ring.Poly
 // If opOut.Scale < op0.Scale * op1.Scale, then scales up opOut before adding the result.
 // Additionally, the procedure will return an error if:
 //   - either op0 or op1 are have a degree higher than 1.
-//   - opOut.Degree != op0.Degree + op1.Degree.
 //   - opOut = op0 or op1.
+//
+// The degree of opOut is increased to op0.Degree() + op1.Degree() if it is lower, and left unchanged otherwise.
 func (eval Evaluator) MulThenAdd(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ciphertext) (err error) {
 	switch op1 := op1.(type) {
 	case rlwe.ElementInterface[ring.Poly]:
@@ -1045,9 +1055,10 @@ func (eval Evaluator) MulThenAdd(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *
 // If opOut.Scale < op0.Scale * op1.Scale, then scales up opOut before adding the result.
 //
 // The procedure will return an error if either op0.Degree or op1.Degree > 1.
-// The procedure will return an error if opOut.Degree != op0.Degree + op1.Degree.
 // The procedure will return an error if the evaluator was not created with an relinearization key.
 // The procedure will return an error if opOut = op0 or op1.
+//
+// The degree of opOut is increased to 1 if it is lower, and left unchanged otherwise.
 func (eval Evaluator) MulRelinThenAdd(op0 *rlwe.Ciphertext, op1 rlwe.Operand, opOut *rlwe.Ciphertext) (err error) {
 
 	switch op1 := op1.(type) {
@@ -1110,11 +1121,9 @@ func (eval Evaluator) mulRelinThenAdd(op0 *rlwe.Ciphertext, op1 *rlwe.Element[ri
 		c00 = *buffQ0
 		c01 = *buffQ1
 
-		c0 = opOut.Value[0]
-		c1 = opOut.Value[1]
-
+		// opOut accumulates the result: it keeps its degree if it is larger than the one of the result.
 		if !relin {
-			opOut.El().Resize(2, level)
+			opOut.Resize(utils.Max(2, opOut.Degree()), level)
 			c2 = opOut.Value[2]
 		} else {
 			opOut.Resize(utils.Max(1, opOut.Degree()), level)
@@ -1122,6 +1131,10 @@ func (eval Evaluator) mulRelinThenAdd(op0 *rlwe.Ciphertext, op1 *rlwe.Element[ri
 			defer poolQ.RecycleBuffPoly(buffQ2)
 			c2 = *buffQ2
 		}
+
+		// Must be retrieved after the resize
+		c0 = opOut.Value[0]
+		c1 = opOut.Value[1]
 
 		tmp0, tmp1 := op0.El(), op1.El()
 

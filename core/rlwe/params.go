@@ -519,20 +519,18 @@ func (p Parameters) MaxBit(levelQ, levelP int) (c int) {
 }
 
 // BaseTwoDecompositionVectorSize returns ceil(bits(qi))/Base2Decomposition for each qi.
-// If levelP > 0 or Base2Decomposition == 0, then returns 1 for all qi.
+// If levelP > 0 or Base2Decomposition <= 0, then returns 1 for all qi.
 func (p Parameters) BaseTwoDecompositionVectorSize(levelQ, levelP, Base2Decomposition int) (base []int) {
 
-	logqi := p.LogQi()
+	base = make([]int, len(p.qi))
 
-	base = make([]int, len(logqi))
-
-	if Base2Decomposition == 0 || levelP > 0 {
+	if Base2Decomposition <= 0 || levelP > 0 {
 		for i := range base {
 			base[i] = 1
 		}
 	} else {
-		for i := range base {
-			base[i] = (logqi[i] + Base2Decomposition - 1) / Base2Decomposition
+		for i, qi := range p.qi {
+			base[i] = (bits.Len64(qi) + Base2Decomposition - 1) / Base2Decomposition
 		}
 	}
 

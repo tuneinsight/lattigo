@@ -517,7 +517,7 @@ func (ecd Encoder) Decode(pt *rlwe.Plaintext, values interface{}) (err error) {
 
 			ptT := buffT.Coeffs[0]
 
-			N := ecd.parameters.RingT().N()
+			N := min(len(values), len(ptT))
 			/* #nosec G115 -- PlaintextModulus <= 61 bits */
 			modulus := int64(ecd.parameters.PlaintextModulus())
 			modulusHalf := modulus >> 1

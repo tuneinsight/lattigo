@@ -441,17 +441,85 @@ func (eval Evaluator) ScaleUp(op0 *rlwe.Ciphertext, scale rlwe.Scale, opOut *rlw
 	return
 }
 
-// SetScale sets the scale of the ciphertext to the input scale (consumes a level).
+// SetScale sets the scale of the ciphertext to the input scale.
+// If ct.Scale is larger than the target scale, it first rescales ct down via
+// RescaleTo so that the residual ratio stays near O(1). If the residual ratio
+// is not an exact integer, it multiplies by the ratio and rescales once
+// (consuming LevelsConsumedPerRescaling levels). Note that scaling down below
+// the ciphertext noise floor or scaling up beyond the remaining ring modulus
+// capacity follows standard CKKS precision limits.
 func (eval Evaluator) SetScale(ct *rlwe.Ciphertext, scale rlwe.Scale) (err error) {
+	if ct == nil || ct.MetaData == nil {
+		return fmt.Errorf("cannot SetScale: ct or ct.MetaData is nil")
+	}
+	if scale.Cmp(rlwe.NewScale(0)) != 1 {
+		return fmt.Errorf("cannot SetScale: target scale must be > 0")
+	}
+	if ct.Scale.Cmp(rlwe.NewScale(0)) != 1 {
+		return fmt.Errorf("cannot SetScale: input Ciphertext scale must be > 0")
+	}
+	if ct.Scale.Cmp(scale) == 0 {
+		return nil
+	}
+
+	// Simulate how many levels RescaleTo will consume before mutating ct so
+	// insufficient-level errors leave ct unchanged.
+	params := eval.GetParameters()
+	simLevel := ct.Level()
+	simScale := ct.Scale
+	if simScale.Cmp(scale) == 1 && simLevel > 0 {
+		halfTarget := scale.Div(rlwe.NewScale(2))
+		subRings := params.RingQ().SubRings
+		for simLevel > 0 {
+			nextScale := simScale.Div(rlwe.NewScale(subRings[simLevel].Modulus))
+			if nextScale.Cmp(halfTarget) == -1 {
+				break
+			}
+			simScale = nextScale
+			simLevel--
+		}
+		// Guard against scales so large that RescaleTo would attempt to divide out Q[0].
+		if simLevel == 0 && simScale.Div(rlwe.NewScale(subRings[0].Modulus)).Cmp(halfTarget) != -1 {
+			return fmt.Errorf("cannot SetScale: input Ciphertext level is too low")
+		}
+	}
+
+	if simScale.Cmp(scale) != 0 {
+		simRatio := scale.Div(simScale).Value
+		if !bignum.ToComplex(&simRatio, params.EncodingPrecision()).IsInt() &&
+			simLevel < params.LevelsConsumedPerRescaling() {
+			return fmt.Errorf("cannot SetScale: input Ciphertext level is too low")
+		}
+	}
+
+	if simLevel < ct.Level() {
+		if err = eval.RescaleTo(ct, scale, ct); err != nil {
+			return fmt.Errorf("cannot SetScale: %w", err)
+		}
+	}
+
+	if ct.Scale.Cmp(scale) == 0 {
+		return nil
+	}
+
 	ratioFlo := scale.Div(ct.Scale).Value
-	if err = eval.Mul(ct, &ratioFlo, ct); err != nil {
+	ratioCmplx := bignum.ToComplex(&ratioFlo, params.EncodingPrecision())
+	needsRescale := !ratioCmplx.IsInt()
+
+	if err = eval.Mul(ct, ratioCmplx, ct); err != nil {
 		return fmt.Errorf("cannot SetScale: %w", err)
 	}
-	if err = eval.RescaleTo(ct, scale, ct); err != nil {
-		return fmt.Errorf("cannot SetScale: %w", err)
+
+	// eval.Mul scales non-integer scalars by LevelsConsumedPerRescaling primes;
+	// divide that exact factor back out with a single Rescale.
+	if needsRescale {
+		if err = eval.Rescale(ct, ct); err != nil {
+			return fmt.Errorf("cannot SetScale: %w", err)
+		}
 	}
+
 	ct.Scale = scale
-	return
+	return nil
 }
 
 // DropLevelNew reduces the level of op0 by levels and returns the result in a newly created element.
